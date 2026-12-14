@@ -1,0 +1,59 @@
+{
+  "name": "opencode-worker",
+  "version": "0.1.0",
+  "description": "Lean MCP server that lets an orchestrator model delegate autonomous work to OpenCode subagents",
+  "author": "limeskat",
+  "homepage": "https://github.com/limeskat/opencode-worker#readme",
+  "bugs": {
+    "url": "https://github.com/limeskat/opencode-worker/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/limeskat/opencode-worker.git"
+  },
+  "type": "module",
+  "bin": {
+    "opencode-worker": "dist/index.js"
+  },
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist",
+    "skill",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepare": "npm run build",
+    "dev": "tsx src/index.ts",
+    "start": "node dist/index.js",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "lint": "eslint .",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "keywords": [
+    "mcp",
+    "opencode",
+    "orchestrator",
+    "subagent",
+    "antigravity"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^24.0.0",
+    "eslint": "^10.16.0",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.75.0",
+    "vitest": "^5.1.2"
+  }
+}

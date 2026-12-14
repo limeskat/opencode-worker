@@ -1,0 +1,17 @@
+[
+  {
+    "id": "ses_00000000000000000000000000",
+    "title": "scrubbed session",
+    "updated": 1796926596769,
+    "created": 1796926560548,
+    "projectId": "0000000000000000000000000000000000000000",
+    "directory": "D:\\path\\to\\opencode-worker"
+  },
+  {
+    "id": "ses_00000000000000000000000000",
+    "updated": 1796924907025,
+    "created": 1796924905344,
+    "projectId": "0000000000000000000000000000000000000000",
+    "directory": "D:\\path\\to\\opencode-worker"
+  }
+]

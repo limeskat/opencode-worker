@@ -1,0 +1,52 @@
+{
+  "code": 0,
+  "signal": null,
+  "totalMs": 7712,
+  "events": [
+    {
+      "t": 2478,
+      "stream": "stdout",
+      "text": "{\"type\":\"step_start\",\"timestamp\":1796926791307,\"sessionID\":\"ses_00000000000000000000000000\",\"part\":{\"id\":\"prt_00000000000000000000000000\",\"sessionID\":\"ses_00000000000000000000000000\",\"messageID\":\"msg_00000000000000000000000000\",\"type\":\"step-start\",\"snapshot\":\"9e9471e31ec4398967b04352cf140b8fd009d513\"}}\r\n"
+    },
+    {
+      "t": 2891,
+      "stream": "stdout",
+      "text": "{\"type\":\"tool_use\",\"timestamp\":1796926791717,\"sessionID\":\"ses_00000000000000000000000000\",\"part\":{\"partID\":\"prt_00000000000000000000000000\",\"sessionID\":\"ses_00000000000000000000000000\",\"messageID\":\"msg_00000000000000000000000000\",\"type\":\"tool\",\"id\":\"call_000000000000000000000000\",\"tool\":\"write\",\"state\":{\"status\":\"completed\",\"input\":{\"path\":\"C:\\\\Users\\\\<user>\\\\AppData\\\\Local\\\\Temp\\\\opencode-worker-test\\\\hello.txt\",\"content\":\"hello world\"},\"output\":\"Created file successfully: hello.txt\",\"title\":\"write\",\"metadata\":{\"metadata\":{\"truncated\":false},\"content\":[{\"type\":\"text\",\"text\":\"Created file successfully: hello.txt\"}],\"providerCall\":{\"executed\":false},\"providerResult\":{\"executed\":false},\"rawInput\":\"{\\\"path\\\":\\\"C:\\\\\\\\Users\\\\\\\\<user>\\\\\\\\AppData\\\\\\\\Local\\\\\\\\Temp\\\\\\\\opencode-worker-test\\\\\\\\hello.txt\\\",\\\"content\\\":\\\"hello world\\\"}\"},\"time\":{\"start\":1796926791310,\"end\":1796926791717}}}}\r\n"
+    },
+    {
+      "t": 3566,
+      "stream": "stdout",
+      "text": "{\"type\":\"step_finish\",\"timestamp\":1796926792365,\"sessionID\":\"ses_00000000000000000000000000\",\"part\":{\"id\":\"prt_00000000000000000000000000\",\"sessionID\":\"ses_00000000000000000000000000\",\"messageID\":\"msg_00000000000000000000000000\",\"type\":\"step-finish\",\"reason\":\"tool-calls\",\"snapshot\":\"aa25e1f19e7444105ae948602faed15679079cf8\",\"cost\":0,\"tokens\":{\"input\":3641,\"output\":77,\"reasoning\":0,\"cache\":{\"read\":1408,\"write\":0}}}}\r\n"
+    },
+    {
+      "t": 5329,
+      "stream": "stdout",
+      "text": "{\"type\":\"step_start\",\"timestamp\":1796926794156,\"sessionID\":\"ses_00000000000000000000000000\",\"part\":{\"id\":\"prt_00000000000000000000000000\",\"sessionID\":\"ses_00000000000000000000000000\",\"messageID\":\"msg_00000000000000000000000000\",\"type\":\"step-start\",\"snapshot\":\"aa25e1f19e7444105ae948602faed15679079cf8\"}}\r\n"
+    },
+    {
+      "t": 5649,
+      "stream": "stdout",
+      "text": "{\"type\":\"tool_use\",\"timestamp\":1796926794480,\"sessionID\":\"ses_00000000000000000000000000\",\"part\":{\"partID\":\"prt_00000000000000000000000000\",\"sessionID\":\"ses_00000000000000000000000000\",\"messageID\":\"msg_00000000000000000000000000\",\"type\":\"tool\",\"id\":\"call_000000000000000000000000\",\"tool\":\"read\",\"state\":{\"status\":\"completed\",\"input\":{\"path\":\"C:\\\\Users\\\\<user>\\\\AppData\\\\Local\\\\Temp\\\\opencode-worker-test\\\\hello.txt\"},\"output\":\"Read file C:\\\\Users\\\\<user>\\\\AppData\\\\Local\\\\Temp\\\\opencode-worker-test\\\\hello.txt, lines 1-1\\n1: hello world\",\"title\":\"read\",\"metadata\":{\"metadata\":{\"truncated\":false},\"content\":[{\"type\":\"text\",\"text\":\"Read file C:\\\\Users\\\\<user>\\\\AppData\\\\Local\\\\Temp\\\\opencode-worker-test\\\\hello.txt, lines 1-1\\n1: hello world\"}],\"providerCall\":{\"executed\":false},\"providerResult\":{\"executed\":false},\"rawInput\":\"{\\\"path\\\":\\\"C:\\\\\\\\Users\\\\\\\\<user>\\\\\\\\AppData\\\\\\\\Local\\\\\\\\Temp\\\\\\\\opencode-worker-test\\\\\\\\hello.txt\\\"}\"},\"time\":{\"start\":1796926794160,\"end\":1796926794480}}}}\r\n"
+    },
+    {
+      "t": 5847,
+      "stream": "stdout",
+      "text": "{\"type\":\"step_finish\",\"timestamp\":1796926794639,\"sessionID\":\"ses_00000000000000000000000000\",\"part\":{\"id\":\"prt_00000000000000000000000000\",\"sessionID\":\"ses_00000000000000000000000000\",\"messageID\":\"msg_00000000000000000000000000\",\"type\":\"step-finish\",\"reason\":\"tool-calls\",\"snapshot\":\"aa25e1f19e7444105ae948602faed15679079cf8\",\"cost\":0,\"tokens\":{\"input\":151,\"output\":60,\"reasoning\":0,\"cache\":{\"read\":4992,\"write\":0}}}}\r\n"
+    },
+    {
+      "t": 7412,
+      "stream": "stdout",
+      "text": "{\"type\":\"step_start\",\"timestamp\":1796926796239,\"sessionID\":\"ses_00000000000000000000000000\",\"part\":{\"id\":\"prt_00000000000000000000000000\",\"sessionID\":\"ses_00000000000000000000000000\",\"messageID\":\"msg_00000000000000000000000000\",\"type\":\"step-start\",\"snapshot\":\"aa25e1f19e7444105ae948602faed15679079cf8\"}}\r\n"
+    },
+    {
+      "t": 7476,
+      "stream": "stdout",
+      "text": "{\"type\":\"text\",\"timestamp\":1796926796305,\"sessionID\":\"ses_00000000000000000000000000\",\"part\":{\"id\":\"prt_00000000000000000000000000\",\"sessionID\":\"ses_00000000000000000000000000\",\"messageID\":\"msg_00000000000000000000000000\",\"type\":\"text\",\"text\":\"Created hello.txt and read it back successfully: content is \\\"hello world\\\".\",\"time\":{\"start\":1796926796243,\"end\":1796926796305}}}\r\n"
+    },
+    {
+      "t": 7649,
+      "stream": "stdout",
+      "text": "{\"type\":\"step_finish\",\"timestamp\":1796926796472,\"sessionID\":\"ses_00000000000000000000000000\",\"part\":{\"id\":\"prt_00000000000000000000000000\",\"sessionID\":\"ses_00000000000000000000000000\",\"messageID\":\"msg_00000000000000000000000000\",\"type\":\"step-finish\",\"reason\":\"stop\",\"snapshot\":\"aa25e1f19e7444105ae948602faed15679079cf8\",\"cost\":0,\"tokens\":{\"input\":130,\"output\":17,\"reasoning\":0,\"cache\":{\"read\":5120,\"write\":0}}}}\r\n"
+    }
+  ]
+}

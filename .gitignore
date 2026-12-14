@@ -1,0 +1,15 @@
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+*.tgz
+.env
+.env.*
+.DS_Store
+Thumbs.db
+*.log
+.fake-opencode/
+.vscode/
+.idea/
+*.swp
+*~

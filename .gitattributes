@@ -1,0 +1,3 @@
+* text=auto eol=lf
+# Raw CLI captures: preserve bytes (incl. CRLF) exactly as captured.
+fixtures/** binary

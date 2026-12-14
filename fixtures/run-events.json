@@ -1,0 +1,22 @@
+{
+  "code": 0,
+  "signal": null,
+  "totalMs": 3249,
+  "events": [
+    {
+      "t": 3066,
+      "stream": "stdout",
+      "text": "{\"type\":\"step_start\",\"timestamp\":1796926625272,\"sessionID\":\"ses_00000000000000000000000000\",\"part\":{\"id\":\"prt_00000000000000000000000000\",\"sessionID\":\"ses_00000000000000000000000000\",\"messageID\":\"msg_00000000000000000000000000\",\"type\":\"step-start\",\"snapshot\":\"9e9471e31ec4398967b04352cf140b8fd009d513\"}}\r\n"
+    },
+    {
+      "t": 3066,
+      "stream": "stdout",
+      "text": "{\"type\":\"text\",\"timestamp\":1796926625280,\"sessionID\":\"ses_00000000000000000000000000\",\"part\":{\"id\":\"prt_00000000000000000000000000\",\"sessionID\":\"ses_00000000000000000000000000\",\"messageID\":\"msg_00000000000000000000000000\",\"type\":\"text\",\"text\":\"PONG\",\"time\":{\"start\":1796926625278,\"end\":1796926625280}}}\r\n"
+    },
+    {
+      "t": 3198,
+      "stream": "stdout",
+      "text": "{\"type\":\"step_finish\",\"timestamp\":1796926625401,\"sessionID\":\"ses_00000000000000000000000000\",\"part\":{\"id\":\"prt_00000000000000000000000000\",\"sessionID\":\"ses_00000000000000000000000000\",\"messageID\":\"msg_00000000000000000000000000\",\"type\":\"step-finish\",\"reason\":\"stop\",\"snapshot\":\"9e9471e31ec4398967b04352cf140b8fd009d513\",\"cost\":0,\"tokens\":{\"input\":3618,\"output\":4,\"reasoning\":0,\"cache\":{\"read\":1408,\"write\":0}}}}\r\n"
+    }
+  ]
+}

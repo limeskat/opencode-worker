@@ -1,0 +1,10 @@
+home       C:\Users\<user>
+data       C:\Users\<user>\.local\share\opencode
+cache      C:\Users\<user>\.cache\opencode
+config     C:\Users\<user>\.config\opencode
+state      C:\Users\<user>\.local\state\opencode
+tmp        C:\Users\<user>\AppData\Local\Temp\opencode
+bin        C:\Users\<user>\.cache\opencode\bin
+log        C:\Users\<user>\.local\share\opencode\log
+repos      C:\Users\<user>\.local\share\opencode\repos
+db         C:\Users\<user>\.local\share\opencode\opencode.db

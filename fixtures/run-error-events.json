@@ -1,0 +1,6 @@
+{
+  "code": 1,
+  "signal": null,
+  "out": "{\"type\":\"error\",\"timestamp\":1796926789375,\"sessionID\":\"ses_00000000000000000000000000\",\"error\":{\"type\":\"provider.no-route\",\"message\":\"Model unavailable: no-such-provider/no-such-model\"}}\r\n",
+  "err": ""
+}

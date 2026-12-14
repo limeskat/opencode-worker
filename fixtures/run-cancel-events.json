@@ -1,0 +1,29 @@
+{
+  "code": 1,
+  "signal": null,
+  "totalMs": 4741,
+  "interruptedAt": 4084,
+  "sessionId": "ses_00000000000000000000000000",
+  "events": [
+    {
+      "t": 2581,
+      "stream": "stdout",
+      "text": "{\"type\":\"step_start\",\"timestamp\":1796926978865,\"sessionID\":\"ses_00000000000000000000000000\",\"part\":{\"id\":\"prt_00000000000000000000000000\",\"sessionID\":\"ses_00000000000000000000000000\",\"messageID\":\"msg_00000000000000000000000000\",\"type\":\"step-start\",\"snapshot\":\"aa25e1f19e7444105ae948602faed15679079cf8\"}}\r\n"
+    },
+    {
+      "t": 4479,
+      "stream": "stdout",
+      "text": "{\"type\":\"tool_use\",\"timestamp\":1796926980758,\"sessionID\":\"ses_00000000000000000000000000\",\"part\":{\"partID\":\"prt_00000000000000000000000000\",\"sessionID\":\"ses_00000000000000000000000000\",\"messageID\":\"msg_00000000000000000000000000\",\"type\":\"tool\",\"id\":\"call_000000000000000000000000\",\"tool\":\"shell\",\"state\":{\"status\":\"error\",\"input\":{\"command\":\"node -e \\\"console.log(1); setTimeout(()=>{}, 120000)\\\"\",\"timeout\":180000},\"error\":\"[no output; output file: C:\\\\Users\\\\<user>\\\\.local\\\\share\\\\opencode\\\\shell\\\\0000000000000000000000000000000000000000\\\\sh_00000000000000000000000000.out]\\n\\nCommand interrupted by the user (shell ID: sh_00000000000000000000000000).\",\"metadata\":{\"providerCall\":{\"executed\":false},\"providerResult\":{\"executed\":false},\"rawInput\":\"{\\\"command\\\":\\\"node -e \\\\\\\"console.log(1); setTimeout(()=>{}, 120000)\\\\\\\"\\\",\\\"timeout\\\":180000}\"},\"time\":{\"start\":1796926979340,\"end\":1796926980758}}}}\r\n"
+    },
+    {
+      "t": 4699,
+      "stream": "stdout",
+      "text": "{\"type\":\"step_finish\",\"timestamp\":1796926980966,\"sessionID\":\"ses_00000000000000000000000000\",\"part\":{\"id\":\"prt_00000000000000000000000000_step-finish\",\"sessionID\":\"ses_00000000000000000000000000\",\"messageID\":\"msg_00000000000000000000000000\",\"type\":\"step-finish\",\"reason\":\"error\",\"snapshot\":\"aa25e1f19e7444105ae948602faed15679079cf8\",\"cost\":0,\"tokens\":{\"input\":3639,\"output\":72,\"reasoning\":73,\"cache\":{\"read\":1408,\"write\":0}}}}\r\n"
+    },
+    {
+      "t": 4699,
+      "stream": "stdout",
+      "text": "{\"type\":\"error\",\"timestamp\":1796926980988,\"sessionID\":\"ses_00000000000000000000000000\",\"error\":{\"type\":\"aborted\",\"message\":\"Session interrupted: user\"}}\r\n"
+    }
+  ]
+}
