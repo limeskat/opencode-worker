@@ -55,6 +55,12 @@ export function canonicalizeExistingDir(input: string, label = "cwd"): ResolvedP
   if (input.includes("\0")) {
     throw new ToolError(`${label} contains a NUL byte.`, "Pass a normal filesystem path.");
   }
+  if (!path.isAbsolute(input)) {
+    throw new ToolError(
+      `${label} must be an absolute path: ${input}`,
+      "Pass the canonical absolute project path explicitly. This server never resolves a relative cwd against process.cwd()."
+    );
+  }
   let stat: fs.Stats;
   try {
     stat = fs.statSync(input);
@@ -71,23 +77,33 @@ export function canonicalizeExistingDir(input: string, label = "cwd"): ResolvedP
   return { path: real, key: keyForNativePath(real) };
 }
 
-export function canonicalizeExistingFile(input: string, label = "file"): ResolvedPath {
+export function canonicalizeExistingFile(input: string, label = "file", baseDir?: string): ResolvedPath {
   if (typeof input !== "string" || input.trim() === "") {
     throw new ToolError(`${label} must be a non-empty path.`, "Pass an existing file path.");
   }
   if (input.includes("\0")) {
     throw new ToolError(`${label} contains a NUL byte.`, "Pass a normal filesystem path.");
   }
+  let candidate = input;
+  if (!path.isAbsolute(candidate)) {
+    if (!baseDir) {
+      throw new ToolError(
+        `${label} must be an absolute path: ${input}`,
+        "Pass an absolute file path, or resolve relative files against the validated job cwd."
+      );
+    }
+    candidate = path.resolve(baseDir, candidate);
+  }
   let stat: fs.Stats;
   try {
-    stat = fs.statSync(input);
+    stat = fs.statSync(candidate);
   } catch {
-    throw new ToolError(`${label} does not exist: ${input}`, "Pass a file that exists inside the workspace cwd.");
+    throw new ToolError(`${label} does not exist: ${candidate}`, "Pass a file that exists inside the workspace cwd.");
   }
   if (!stat.isFile()) {
-    throw new ToolError(`${label} is not a regular file: ${input}`, "Attach regular files only.");
+    throw new ToolError(`${label} is not a regular file: ${candidate}`, "Attach regular files only.");
   }
-  const real = realPath(input);
+  const real = realPath(candidate);
   return { path: real, key: keyForNativePath(real) };
 }
 
@@ -112,7 +128,7 @@ export function pathsRelated(aKey: string, bKey: string): boolean {
 export function relativeInside(parentNative: string, childNative: string): string | null {
   const relative = path.relative(parentNative, childNative);
   if (relative === "") return null;
-  if (relative.startsWith("..") || path.isAbsolute(relative)) return null;
+  if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return null;
   return relative;
 }
 

@@ -99,6 +99,8 @@ export interface Job {
   completion: Promise<void>;
   resolve_completion: () => void;
   finalized: boolean;
+  /** True once terminal status, output, log, and git summary are all final. */
+  settled: boolean;
   timeout_timer: NodeJS.Timeout | null;
   worktree_timer: NodeJS.Timeout | null;
   worktree_baseline: string[];
@@ -156,12 +158,11 @@ function checkAttachment(relative: string): void {
   }
   const extension = path.posix.extname(base);
   const blocked =
-    /^\.env(\.|$)/i.test(base) ||
+    /^\.env/i.test(base) ||
     /\.env$/i.test(base) ||
     SENSITIVE_FILES.has(base) ||
     SENSITIVE_EXTENSIONS.has(extension) ||
-    /^id_rsa/i.test(base) ||
-    /^id_ed25519/i.test(base);
+    /^id_(rsa|ecdsa|dsa|ed25519)/i.test(base);
   if (blocked) {
     throw new ToolError(
       `Refusing to attach sensitive file: ${relative}`,
@@ -265,6 +266,13 @@ export class JobManager {
       throw new ToolError(`Invalid agent: ${agent}`, "Discover valid agents with opencode_agents.");
     }
 
+    if (!worktree && params.worktree_name?.trim()) {
+      throw new ToolError(
+        "worktree_name requires worktree:true.",
+        "Pass worktree:true to name the isolated worktree, or omit worktree_name."
+      );
+    }
+
     let worktreeName: string | null = null;
     if (worktree) {
       worktreeName = params.worktree_name?.trim() || null;
@@ -287,7 +295,7 @@ export class JobManager {
 
     const files: string[] = [];
     for (const file of params.files ?? []) {
-      const resolved = canonicalizeExistingFile(file, "files entry");
+      const resolved = canonicalizeExistingFile(file, "files entry", cwd.path);
       const relative = relativeInside(cwd.path, resolved.path);
       if (relative === null) {
         throw new ToolError(
@@ -413,6 +421,7 @@ export class JobManager {
       completion: Promise.resolve(),
       resolve_completion: () => undefined,
       finalized: false,
+      settled: false,
       timeout_timer: null,
       worktree_timer: null,
       worktree_baseline: worktreeBaseline,
@@ -438,6 +447,14 @@ export class JobManager {
 
     if (!job.read_only && !job.worktree) {
       job.preexisting_dirty = await dirtyPaths(job.cwd);
+    }
+
+    // No await between this check and spawn(), so a cancel/shutdown that
+    // landed during the dirty-paths capture cannot be followed by a spawn.
+    if (this.shuttingDown || job.cancel_requested) {
+      job.cancel_requested = true;
+      await this.finalize(job, null, null);
+      return job;
     }
 
     job.timeout_timer = setTimeout(() => {
@@ -528,28 +545,37 @@ export class JobManager {
     if (job.repo_root_key) {
       const key = `repo:${job.repo_root_key}`;
       const existing = this.writeLocks.get(key);
-      if (existing) {
+      if (existing && existing !== job.job_id) {
         const other = this.jobs.get(existing);
         throw new BusyError(
           `A write-capable run is already active for repository ${job.repo_root} (job ${existing}${other?.session_id ? `, session ${other.session_id}` : ""}).`,
           "Use worktree:true for parallel write tasks, or wait for / cancel the active job with opencode_job."
         );
       }
-      this.writeLocks.set(key, job.job_id);
-      job.write_lock_key = key;
-      return;
     }
 
+    // The repo-key lock alone misses mixed cases: a non-git parent of a git
+    // repo, a git repo inside a non-git tree, and nested git repositories
+    // all have distinct keys but overlapping trees. Compare cwd and repo
+    // roots against every active write-capable job.
     for (const other of this.jobs.values()) {
-      if (other.status !== "running" || other.read_only || other.worktree) continue;
-      if (pathsRelated(other.cwd_key, job.cwd_key)) {
+      if (other === job || other.status !== "running" || other.read_only || other.worktree) continue;
+      const related =
+        pathsRelated(other.cwd_key, job.cwd_key) ||
+        (other.repo_root_key !== null &&
+          job.repo_root_key !== null &&
+          pathsRelated(other.repo_root_key, job.repo_root_key)) ||
+        (other.repo_root_key !== null && pathsRelated(other.repo_root_key, job.cwd_key)) ||
+        (job.repo_root_key !== null && pathsRelated(job.repo_root_key, other.cwd_key));
+      if (related) {
         throw new BusyError(
           `A write-capable run is already active in an overlapping path: ${other.cwd} (job ${other.job_id}).`,
           "Wait for the active job to finish, cancel it, or use a git worktree for parallel writes."
         );
       }
     }
-    const key = `dir:${job.cwd_key}`;
+
+    const key = job.repo_root_key ? `repo:${job.repo_root_key}` : `dir:${job.cwd_key}`;
     this.writeLocks.set(key, job.job_id);
     job.write_lock_key = key;
   }
@@ -595,6 +621,21 @@ export class JobManager {
     const args = this.buildArgs(job, normalized);
     const splitter = new LineSplitter();
     const stderrChunks: Buffer[] = [];
+    const stderrMaxBytes = 20000;
+    let stderrBytes = 0;
+    const tailFromBoundary = (buffer: Buffer): Buffer => {
+      let offset = 0;
+      while (offset < buffer.length && (buffer[offset]! & 0xc0) === 0x80) offset++;
+      return buffer.subarray(offset);
+    };
+    // Decode stderr exactly once, when the process stream is done; finalize
+    // redacts it and then releases job.stderr.
+    const flushStderr = (): void => {
+      if (stderrChunks.length === 0) return;
+      job.stderr = Buffer.concat(stderrChunks).toString("utf8");
+      stderrChunks.length = 0;
+      stderrBytes = 0;
+    };
 
     try {
       const running = this.cli.spawnRun(args, {
@@ -608,11 +649,25 @@ export class JobManager {
           job.last_activity = job.accumulator.lastActivity;
         },
         onStderr: (chunk) => {
+          if (chunk.length >= stderrMaxBytes) {
+            stderrChunks.length = 0;
+            const tail = tailFromBoundary(chunk.subarray(chunk.length - stderrMaxBytes));
+            stderrChunks.push(tail);
+            stderrBytes = tail.length;
+            return;
+          }
           stderrChunks.push(chunk);
-          const text = Buffer.concat(stderrChunks).toString("utf8");
-          job.stderr = this.redactor.redact(text.length > 20000 ? text.slice(-20000) : text);
+          stderrBytes += chunk.length;
+          if (stderrBytes > stderrMaxBytes) {
+            const joined = Buffer.concat(stderrChunks);
+            const tail = tailFromBoundary(joined.subarray(joined.length - Math.floor(stderrMaxBytes / 2)));
+            stderrChunks.length = 0;
+            stderrChunks.push(tail);
+            stderrBytes = tail.length;
+          }
         },
         onError: (error) => {
+          flushStderr();
           job.spawn_error = this.redactor.redact(error.message);
           setTimeout(() => {
             void this.finalize(job, null, null);
@@ -622,6 +677,7 @@ export class JobManager {
           for (const line of splitter.flush()) job.accumulator.ingestLine(line);
           job.events_seen = job.accumulator.eventsSeen;
           job.last_activity = job.accumulator.lastActivity;
+          flushStderr();
           void this.finalize(job, code, signal);
         },
       });
@@ -651,17 +707,19 @@ export class JobManager {
   }
 
   private async handleTimeout(job: Job): Promise<void> {
-    if (terminal(job.status) || job.finalized) return;
+    if (job.settled || job.finalized) return;
     job.timed_out = true;
     job.error = `Timed out after ${job.timeout_seconds}s.`;
     await this.terminate(job, { timeout: true });
   }
 
   private async terminate(job: Job, options: { timeout?: boolean } = {}): Promise<void> {
-    if (terminal(job.status)) return;
+    if (job.settled) return;
     const child = job.child;
     if (!child || hasExited(child)) {
-      await Promise.race([job.completion, delay(3000)]);
+      // Pre-spawn (start is still capturing dirty paths) or already exited:
+      // wait for finalization, which the start path or close handler drives.
+      await Promise.race([job.completion, delay(15000)]);
       return;
     }
 
@@ -674,13 +732,13 @@ export class JobManager {
       forceImmediately: !canInterrupt,
       sendInterrupt: canInterrupt,
     });
-    await Promise.race([job.completion, delay(5000)]);
-    if (options.timeout) job.error = `Timed out after ${job.timeout_seconds}s.`;
+    await Promise.race([job.completion, delay(15000)]);
+    if (options.timeout && !job.settled) job.error = `Timed out after ${job.timeout_seconds}s.`;
   }
 
   async cancelJob(jobId: string): Promise<void> {
     const job = this.jobs.get(jobId);
-    if (!job || terminal(job.status) || job.finalized) return;
+    if (!job || job.settled) return;
     job.cancel_requested = true;
     await this.terminate(job);
   }
@@ -705,6 +763,12 @@ export class JobManager {
     job.timeout_timer = null;
     job.worktree_timer = null;
 
+    // Terminal status is published only after output, the spilled log, and
+    // the git summary are computed (status stays "running" meanwhile, and
+    // snapshots/waiters gate on `settled`), so no caller can observe a
+    // terminal job with missing result fields.
+    let finalStatus: JobStatus = "failed";
+    let finalError: string | null = null;
     try {
       if (job.worktree && !job.worktree_path) {
         try {
@@ -721,31 +785,32 @@ export class JobManager {
 
       const accumulatorError = job.accumulator.errorMessage();
       if (job.timed_out) {
-        job.status = "timed_out";
-        job.error = `Timed out after ${job.timeout_seconds}s.`;
+        finalStatus = "timed_out";
+        finalError = `Timed out after ${job.timeout_seconds}s.`;
       } else if (job.cancel_requested) {
-        job.status = "cancelled";
-        job.error = null;
+        finalStatus = "cancelled";
+        finalError = null;
       } else if (job.spawn_error) {
-        job.status = "failed";
-        job.error = job.spawn_error;
+        finalStatus = "failed";
+        finalError = job.spawn_error;
       } else if (accumulatorError) {
-        job.status = "failed";
-        job.error = this.redactor.redact(accumulatorError);
+        finalStatus = "failed";
+        finalError = this.redactor.redact(accumulatorError);
       } else if (code !== 0) {
-        job.status = "failed";
+        finalStatus = "failed";
         const stderr = job.stderr.trim();
-        job.error = stderr
+        finalError = stderr
           ? this.redactor.redact(stderr.slice(-4000))
           : signal
             ? `OpenCode terminated by signal ${signal}.`
             : `OpenCode exited with code ${code ?? "null"}.`;
       } else {
-        job.status = "completed";
-        job.error = null;
+        finalStatus = "completed";
+        finalError = null;
       }
 
       const fullOutput = this.redactor.redact(job.accumulator.outputText());
+      job.accumulator.clearText();
       const outputBuffer = Buffer.from(fullOutput, "utf8");
       if (outputBuffer.length > this.config.maxOutputBytes) {
         job.truncated = true;
@@ -771,9 +836,13 @@ export class JobManager {
         job.git_summary = null;
       }
     } catch (error) {
-      if (job.status === "running") job.status = "failed";
-      job.error = this.redactor.redact(error instanceof Error ? error.message : String(error));
+      finalStatus = "failed";
+      finalError = this.redactor.redact(error instanceof Error ? error.message : String(error));
     } finally {
+      job.status = finalStatus;
+      job.error = finalError;
+      job.settled = true;
+      job.stderr = "";
       this.releaseLocks(job);
       if (job.slot_held) {
         job.slot_held = false;
@@ -804,7 +873,7 @@ export class JobManager {
   }
 
   snapshot(job: Job): JobSnapshot {
-    const running = job.status === "running";
+    const settled = job.settled;
     return {
       status: job.status,
       job_id: job.job_id,
@@ -818,11 +887,11 @@ export class JobManager {
       events_seen: job.events_seen,
       last_activity: job.last_activity,
       exit_code: job.exit_code,
-      output: running ? null : job.output,
+      output: settled ? job.output : null,
       truncated: job.truncated,
-      log_path: running ? null : job.log_path,
-      git_summary: running ? null : job.git_summary,
-      error: running ? null : job.error,
+      log_path: settled ? job.log_path : null,
+      git_summary: settled ? job.git_summary : null,
+      error: settled ? job.error : null,
     };
   }
 
@@ -890,10 +959,12 @@ export class JobManager {
 
   private async waitUntil(jobs: Job[], mode: "all" | "any", waitSeconds: number, signal?: AbortSignal): Promise<void> {
     if (jobs.length === 0) return;
+    // Gate on `settled`, not bare terminal status: a job only counts as done
+    // once its output, spilled log, and git summary are final.
     const done = () =>
       mode === "any"
-        ? jobs.some((job) => terminal(job.status))
-        : jobs.every((job) => terminal(job.status));
+        ? jobs.some((job) => job.settled)
+        : jobs.every((job) => job.settled);
 
     if (done() || waitSeconds <= 0 || signal?.aborted) return;
 
@@ -908,7 +979,7 @@ export class JobManager {
     while (!done()) {
       const remaining = deadline - Date.now();
       if (remaining <= 0) break;
-      const pending = jobs.filter((job) => !terminal(job.status)).map((job) => job.completion);
+      const pending = jobs.filter((job) => !job.settled).map((job) => job.completion);
       if (pending.length === 0) break;
       const racers: Array<Promise<unknown>> = [...pending, delay(remaining)];
       if (abortPromise) racers.push(abortPromise);
@@ -939,7 +1010,7 @@ export class JobManager {
       );
     }
 
-    return this.logs.storedSlice(jobId, job.output ?? "");
+    return this.logs.storedSlice(jobId, job.output ?? "", offset, limit);
   }
 
   list(): ListResult {

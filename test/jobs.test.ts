@@ -196,11 +196,19 @@ describe("opencode_run", () => {
       fs.writeFileSync(key, "key\n");
       const auth = path.join(cwd, "auth.json");
       fs.writeFileSync(auth, "{}\n");
+      const envrc = path.join(cwd, ".envrc");
+      fs.writeFileSync(envrc, "export SECRET=1\n");
+      const envLocal = path.join(cwd, ".env-local");
+      fs.writeFileSync(envLocal, "SECRET=1\n");
+      const ecdsaKey = path.join(cwd, "id_ecdsa");
+      fs.writeFileSync(ecdsaKey, "key\n");
+      const dsaKey = path.join(cwd, "id_dsa");
+      fs.writeFileSync(dsaKey, "key\n");
 
       await expect(
         runTool(workspace.app, { task: "hi", cwd, files: [outside], wait_seconds: 0 })
       ).rejects.toThrow(/escapes cwd/);
-      for (const blocked of [envFile, key, auth]) {
+      for (const blocked of [envFile, key, auth, envrc, envLocal, ecdsaKey, dsaKey]) {
         await expect(
           runTool(workspace.app, { task: "hi", cwd, files: [blocked], wait_seconds: 0 })
         ).rejects.toThrow(/sensitive file|inside \.ssh/);
@@ -216,6 +224,76 @@ describe("opencode_run", () => {
       const run = readRuns(workspace).at(-1)!;
       expect(run.args).toContain("--file");
       expect(run.args).toContain(fs.realpathSync.native(allowed));
+    });
+  });
+
+  it("rejects a relative cwd instead of resolving it against the server process cwd", async () => {
+    await withWorkspace({}, async (workspace) => {
+      projectDir(workspace);
+      await expect(
+        runTool(workspace.app, { task: "hi", cwd: ".", wait_seconds: 0 })
+      ).rejects.toThrow(/absolute/);
+      await expect(
+        runTool(workspace.app, { task: "hi", cwd: "project", wait_seconds: 0 })
+      ).rejects.toThrow(/absolute/);
+    });
+  });
+
+  it("resolves relative --file entries against the validated job cwd", async () => {
+    await withWorkspace({}, async (workspace) => {
+      const cwd = projectDir(workspace);
+      const allowed = path.join(cwd, "allowed.ts");
+      fs.writeFileSync(allowed, "export {};\n");
+      const outside = path.join(workspace.root, "outside.txt");
+      fs.writeFileSync(outside, "outside\n");
+
+      const result = await runTool(workspace.app, {
+        task: "MODE:echo attachment",
+        cwd,
+        files: ["allowed.ts"],
+        wait_seconds: 30,
+      });
+      expect(result.status).toBe("completed");
+      const run = readRuns(workspace).at(-1)!;
+      expect(run.args).toContain(fs.realpathSync.native(allowed));
+
+      await expect(
+        runTool(workspace.app, { task: "hi", cwd, files: ["../outside.txt"], wait_seconds: 0 })
+      ).rejects.toThrow(/escapes cwd/);
+    });
+  });
+
+  it("rejects worktree_name without worktree:true", async () => {
+    await withWorkspace({}, async (workspace) => {
+      const cwd = projectDir(workspace);
+      await expect(
+        runTool(workspace.app, { task: "hi", cwd, worktree_name: "feature", wait_seconds: 0 })
+      ).rejects.toThrow(/worktree_name requires worktree:true/);
+    });
+  });
+
+  it("waits until output and git summary are populated before reporting a terminal job", async () => {
+    await withWorkspace({}, async (workspace) => {
+      const repo = projectDir(workspace, "repo");
+      makeRepo(repo);
+      // Many untracked files make the post-run git summary slow enough that
+      // publishing terminal status before it ran would be observable.
+      const manyDir = path.join(repo, "many");
+      fs.mkdirSync(manyDir, { recursive: true });
+      for (let i = 0; i < 3000; i++) {
+        fs.writeFileSync(path.join(manyDir, `f${i}.txt`), "x\n");
+      }
+
+      const job = await workspace.app.jobs.start({ task: "MODE:default", cwd: repo });
+      let observed = workspace.app.jobs.snapshot(job);
+      while (observed.status === "running") {
+        await sleep(5);
+        observed = workspace.app.jobs.snapshot(job);
+      }
+      expect(observed.status).toBe("completed");
+      expect(observed.output).toContain("FAKE_DONE");
+      expect(observed.git_summary).not.toBeNull();
+      expect(observed.git_summary!.preexisting_dirty.length).toBeGreaterThan(0);
     });
   });
 });
@@ -392,6 +470,59 @@ describe("waiting, batches, logs", () => {
       expect(missing.status).toBe("not_found");
     });
   });
+
+  it("applies log_offset/log_limit to non-spilled output in UTF-8-safe slices", async () => {
+    await withWorkspace({}, async (workspace) => {
+      const cwd = projectDir(workspace);
+      const task = `MODE:echo ${"a".repeat(5000)}`;
+      const done = await runTool(workspace.app, { task, cwd, wait_seconds: 30 });
+      expect(done.truncated).toBe(false);
+      const output = done.output!;
+      expect(output).toBe(task);
+
+      const slice = await jobTool(workspace.app, {
+        job_id: done.job_id,
+        read_log: true,
+        log_offset: 10,
+        log_limit: 1024,
+      });
+      if (!("log_slice" in slice)) throw new Error("expected log slice");
+      expect(slice.spilled).toBe(false);
+      expect(slice.log_slice).toBe(output.slice(10, 10 + 1024));
+      expect(slice.offset).toBe(10);
+      expect(slice.next_offset).toBe(10 + 1024);
+      expect(slice.total_bytes).toBe(Buffer.byteLength(output, "utf8"));
+      expect(slice.has_more).toBe(true);
+
+      const tail = await jobTool(workspace.app, {
+        job_id: done.job_id,
+        read_log: true,
+        log_offset: slice.next_offset,
+        log_limit: 65536,
+      });
+      if (!("log_slice" in tail)) throw new Error("expected log slice");
+      expect(tail.log_slice).toBe(output.slice(10 + 1024));
+      expect(tail.has_more).toBe(false);
+      expect(tail.next_offset).toBe(tail.total_bytes);
+
+      // An offset inside a multi-byte character advances to its boundary.
+      const unicode = await runTool(workspace.app, {
+        task: "MODE:echo é🙂unicode-tail",
+        cwd,
+        wait_seconds: 30,
+      });
+      const unicodeOutput = unicode.output!;
+      const midChar = await jobTool(workspace.app, {
+        job_id: unicode.job_id,
+        read_log: true,
+        log_offset: Buffer.byteLength(unicodeOutput.slice(0, unicodeOutput.indexOf("é")), "utf8") + 1,
+        log_limit: 65536,
+      });
+      if (!("log_slice" in midChar)) throw new Error("expected log slice");
+      expect(midChar.log_slice).not.toContain("\uFFFD");
+      expect(midChar.log_slice).toBe(unicodeOutput.slice(unicodeOutput.indexOf("é") + 1));
+    });
+  });
 });
 
 describe("concurrency and workspace locks", () => {
@@ -419,7 +550,7 @@ describe("concurrency and workspace locks", () => {
   });
 
   it("rejects concurrent writes anywhere in the same git repository", async () => {
-    await withWorkspace({}, async (workspace) => {
+    await withWorkspace({ OPENCODE_MCP_READONLY_AGENTS: "auditor" }, async (workspace) => {
       const repo = projectDir(workspace, "repo");
       makeRepo(repo);
       const nested = path.join(repo, "packages", "web");
@@ -433,7 +564,7 @@ describe("concurrency and workspace locks", () => {
       const readonly = await runTool(workspace.app, {
         task: "MODE:default",
         cwd: nested,
-        agent: "explore",
+        agent: "auditor",
         wait_seconds: 30,
       });
       expect(readonly.status).toBe("completed");
@@ -443,7 +574,7 @@ describe("concurrency and workspace locks", () => {
   });
 
   it("rejects nested non-git writes and same-session concurrency", async () => {
-    await withWorkspace({}, async (workspace) => {
+    await withWorkspace({ OPENCODE_MCP_READONLY_AGENTS: "auditor" }, async (workspace) => {
       const root = projectDir(workspace, "plain");
       const nested = path.join(root, "sub");
       fs.mkdirSync(nested, { recursive: true });
@@ -471,13 +602,48 @@ describe("concurrency and workspace locks", () => {
         fork: true,
         // A fork only branches conversation context; parallel writes still
         // need worktree isolation, so use a read-only agent for this fork.
-        agent: "explore",
+        agent: "auditor",
         wait_seconds: 30,
       });
       expect(forked.status).toBe("completed");
       expect(forked.session_id).not.toBe(sessionId);
 
       await workspace.app.jobs.cancelJob(first.job_id);
+    });
+  });
+
+  it("rejects overlapping writes across mixed git/non-git and nested git trees", async () => {
+    await withWorkspace({}, async (workspace) => {
+      const parent = projectDir(workspace, "parent");
+      const repo = path.join(parent, "repo");
+      fs.mkdirSync(repo, { recursive: true });
+      makeRepo(repo);
+
+      // Non-git parent first, then the git repo inside it.
+      const first = await runTool(workspace.app, { task: "MODE:slow", cwd: parent, wait_seconds: 0 });
+      await expect(
+        runTool(workspace.app, { task: "MODE:default", cwd: repo, wait_seconds: 0 })
+      ).rejects.toBeInstanceOf(BusyError);
+      await workspace.app.jobs.cancelJob(first.job_id);
+
+      // Git repo first, then its non-git parent.
+      const second = await runTool(workspace.app, { task: "MODE:slow", cwd: repo, wait_seconds: 0 });
+      await expect(
+        runTool(workspace.app, { task: "MODE:default", cwd: parent, wait_seconds: 0 })
+      ).rejects.toBeInstanceOf(BusyError);
+      await workspace.app.jobs.cancelJob(second.job_id);
+
+      // Nested git repositories have distinct roots but overlapping trees.
+      const outer = projectDir(workspace, "outer");
+      makeRepo(outer);
+      const inner = path.join(outer, "inner");
+      fs.mkdirSync(inner, { recursive: true });
+      makeRepo(inner);
+      const third = await runTool(workspace.app, { task: "MODE:slow", cwd: outer, wait_seconds: 0 });
+      await expect(
+        runTool(workspace.app, { task: "MODE:default", cwd: inner, wait_seconds: 0 })
+      ).rejects.toBeInstanceOf(BusyError);
+      await workspace.app.jobs.cancelJob(third.job_id);
     });
   });
 
@@ -650,6 +816,65 @@ describe("cancellation", () => {
       expect(job.child?.exitCode !== null || job.child?.signalCode !== null).toBe(true);
     });
   });
+
+  it("cancels a batch by job_ids and reports unknown ids as not_found", async () => {
+    await withWorkspace({}, async (workspace) => {
+      const dirA = projectDir(workspace, "a");
+      const dirB = projectDir(workspace, "b");
+      const first = await runTool(workspace.app, { task: "MODE:slow", cwd: dirA, wait_seconds: 0 });
+      const second = await runTool(workspace.app, { task: "MODE:slow", cwd: dirB, wait_seconds: 0 });
+
+      const cancelled = await jobTool(workspace.app, {
+        job_ids: [first.job_id, second.job_id, "job_missing"],
+        cancel: true,
+      });
+      if (!("summary" in cancelled)) throw new Error("expected batch result");
+      expect(cancelled.summary.cancelled).toBe(2);
+      expect(cancelled.summary.not_found).toBe(1);
+      expect(cancelled.still_running_ids).toEqual([]);
+      expect(workspace.app.jobs.getJob(first.job_id)!.status).toBe("cancelled");
+      expect(workspace.app.jobs.getJob(second.job_id)!.status).toBe("cancelled");
+    });
+  });
+
+  it("does not spawn when shutdown lands before the worker starts", async () => {
+    await withWorkspace({}, async (workspace) => {
+      const cwd = projectDir(workspace);
+      const starting = workspace.app.jobs.start({ task: "MODE:default", cwd });
+      await workspace.app.jobs.shutdown();
+      await expect(starting).rejects.toThrow(/shutting down/);
+      expect(readRuns(workspace)).toHaveLength(0);
+    });
+  });
+
+  it("does not spawn when cancelled during the pre-spawn dirty-paths capture", async () => {
+    await withWorkspace({}, async (workspace) => {
+      const repo = projectDir(workspace, "repo");
+      makeRepo(repo);
+      const manyDir = path.join(repo, "many");
+      fs.mkdirSync(manyDir, { recursive: true });
+      for (let i = 0; i < 8000; i++) {
+        fs.writeFileSync(path.join(manyDir, `f${i}.txt`), "x\n");
+      }
+
+      const starting = workspace.app.jobs.start({ task: "MODE:default", cwd: repo });
+      let job: ReturnType<JobManager["getJob"]> = workspace.app.jobs.activeJobs()[0];
+      const deadline = Date.now() + 10000;
+      while (Date.now() < deadline) {
+        job = workspace.app.jobs.activeJobs()[0];
+        if (job && job.child === null) break;
+        await sleep(1);
+      }
+      expect(job).toBeDefined();
+      expect(job!.child).toBeNull();
+
+      await workspace.app.jobs.cancelJob(job!.job_id);
+      const started = await starting;
+      expect(started.status).toBe("cancelled");
+      expect(started.child).toBeNull();
+      expect(readRuns(workspace)).toHaveLength(0);
+    });
+  });
 });
 
 describe("workspace sessions", () => {
@@ -763,6 +988,53 @@ describe("workspace sessions", () => {
       expect(wt.is_worktree).toBe(true);
 
       await workspace.app.jobs.cancelJob(running.job_id);
+    });
+  });
+
+  it("includes main-root and linked-worktree sessions when queried from a subdirectory", async () => {
+    await withWorkspace({}, async (workspace) => {
+      const repo = projectDir(workspace, "repo");
+      makeRepo(repo);
+      const worktree = path.join(workspace.root, "linked-wt");
+      const add = await import("node:child_process").then(({ spawnSync }) =>
+        spawnSync("git", ["worktree", "add", "--detach", worktree, "HEAD"], { cwd: repo, encoding: "utf8" })
+      );
+      expect(add.status).toBe(0);
+      const other = projectDir(workspace, "other");
+
+      writeStateJson(workspace, "api-sessions.json", {
+        data: [
+          {
+            id: "ses_main",
+            title: "main",
+            time: { created: 1, updated: 3 },
+            location: { directory: repo },
+          },
+          {
+            id: "ses_wt",
+            title: "worktree",
+            time: { created: 1, updated: 2 },
+            location: { directory: worktree },
+          },
+          {
+            id: "ses_unrelated",
+            title: "other",
+            time: { created: 1, updated: 4 },
+            location: { directory: other },
+          },
+        ],
+        cursor: { previous: null, next: null },
+      });
+
+      const subdir = path.join(repo, "packages", "web");
+      fs.mkdirSync(subdir, { recursive: true });
+      const fromSubdir = await sessionsTool(workspace.app, { cwd: subdir, limit: 20 });
+      expect(fromSubdir.sessions.map((session) => session.session_id).sort()).toEqual(["ses_main", "ses_wt"]);
+
+      const wtSubdir = path.join(worktree, "packages", "web");
+      fs.mkdirSync(wtSubdir, { recursive: true });
+      const fromWtSubdir = await sessionsTool(workspace.app, { cwd: wtSubdir, limit: 20 });
+      expect(fromWtSubdir.sessions.map((session) => session.session_id).sort()).toEqual(["ses_main", "ses_wt"]);
     });
   });
 

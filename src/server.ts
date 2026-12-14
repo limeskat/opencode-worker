@@ -4,6 +4,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { AppContext } from "./app.js";
 import { errorPayload } from "./errors.js";
+import type { Redactor } from "./util/redact.js";
 import { agentsTool } from "./tools/agents.js";
 import { healthTool } from "./tools/health.js";
 import { jobTool } from "./tools/job.js";
@@ -23,6 +24,19 @@ function readPackageVersion(): string {
 
 const PACKAGE_VERSION = readPackageVersion();
 
+function redactDeep(value: unknown, redactor: Redactor): unknown {
+  if (typeof value === "string") return redactor.redact(value);
+  if (Array.isArray(value)) return value.map((entry) => redactDeep(entry, redactor));
+  if (value !== null && typeof value === "object") {
+    const result: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value)) {
+      result[key] = redactDeep(entry, redactor);
+    }
+    return result;
+  }
+  return value;
+}
+
 function jsonResult(payload: unknown, isError = false): CallToolResult {
   return {
     content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
@@ -35,12 +49,9 @@ async function guarded(
   fn: () => Promise<unknown>
 ): Promise<CallToolResult> {
   try {
-    return jsonResult(await fn());
+    return jsonResult(redactDeep(await fn(), ctx.jobs.redactor));
   } catch (error) {
-    const payload = errorPayload(error);
-    payload.error = ctx.jobs.redactor.redact(payload.error);
-    payload.hint = ctx.jobs.redactor.redact(payload.hint);
-    return jsonResult(payload, true);
+    return jsonResult(redactDeep(errorPayload(error), ctx.jobs.redactor), true);
   }
 }
 
@@ -65,7 +76,7 @@ export function createServer(ctx: AppContext): McpServer {
         "cwd is mandatory and must already exist. Subagents run with --auto by default.",
       inputSchema: {
         task: z.string().min(1).describe("Scoped prompt for the OpenCode subagent."),
-        cwd: z.string().min(1).describe("Existing workspace directory. Never defaults to process.cwd()."),
+        cwd: z.string().min(1).describe("Existing absolute workspace directory. Never defaults to process.cwd()."),
         session_id: z.string().optional().describe("Existing ses_... session to continue (or fork with fork:true)."),
         fork: z.boolean().default(false).describe("Fork session_id before running. Requires session_id; incompatible with worktree."),
         model: z.string().optional().describe("provider/model or provider/model#variant. Discover with opencode_models."),
@@ -73,7 +84,7 @@ export function createServer(ctx: AppContext): McpServer {
         auto_approve: z.boolean().default(true).describe("Pass --auto so the subagent does not block on permission prompts."),
         worktree: z.boolean().default(false).describe("Start a fresh session in an isolated git worktree. Incompatible with session_id/fork."),
         worktree_name: z.string().optional().describe("Deterministic worktree name when worktree:true. Defaults to job_id."),
-        files: z.array(z.string()).optional().describe("Files to attach via --file. Must resolve inside cwd and must not be secrets."),
+        files: z.array(z.string()).optional().describe("Files to attach via --file. Relative entries resolve against cwd, absolute entries must resolve inside cwd; secrets are blocked."),
         title: z.string().optional().describe("Session title when starting a fresh session."),
         wait_seconds: z.number().int().min(0).max(150).default(120).describe("Max seconds to wait before returning status=running."),
         timeout_seconds: z.number().int().min(10).max(900).default(300).describe("Hard subprocess timeout across all polls."),
@@ -110,7 +121,7 @@ export function createServer(ctx: AppContext): McpServer {
     {
       title: "Discover workspace OpenCode sessions",
       description:
-        "List sessions belonging strictly to cwd and its linked git worktrees, including active MCP jobs that have not emitted a session_id yet. " +
+        "List sessions for the project containing cwd (recorded at any of its worktree roots), including active MCP jobs that have not emitted a session_id yet. " +
         "Use this before opencode_run to decide whether to reuse, fork, or start a fresh session.",
       inputSchema: {
         cwd: z.string().min(1).describe("Existing workspace directory. Required; never defaults to process.cwd()."),
@@ -137,8 +148,8 @@ export function createServer(ctx: AppContext): McpServer {
     {
       title: "List OpenCode agents",
       description:
-        "Discover available agents. Hidden agents are filtered unless include_hidden is true. read_only is derived from built-ins, " +
-        "OPENCODE_MCP_READONLY_AGENTS, and dynamic permission inspection.",
+        "Discover available agents. Hidden agents are filtered unless include_hidden is true. read_only is derived from " +
+        "OPENCODE_MCP_READONLY_AGENTS and dynamic permission inspection (all edit/shell rules effectively denied).",
       inputSchema: {
         include_hidden: z.boolean().default(false).describe("Include hidden agents."),
       },

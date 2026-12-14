@@ -53,6 +53,28 @@ describe("MCP server wiring", () => {
     }
   });
 
+  it("redacts secrets from successful tool payloads without breaking JSON structure", async () => {
+    const workspace = makeWorkspace({ TEST_SECRET_TOKEN: "supersecretvalue123" });
+    writeState(workspace, "models.txt", "provider/supersecretvalue123\nprovider/clean-model\n");
+    const server = createServer(workspace.app);
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "test-client", version: "1.0.0" });
+    try {
+      await server.connect(serverTransport);
+      await client.connect(clientTransport);
+      const models = await client.callTool({ name: "opencode_models", arguments: {} });
+      expect(models.isError).toBeFalsy();
+      const payload = textPayload(models);
+      expect(payload.total).toBe(2);
+      expect(JSON.stringify(payload)).not.toContain("supersecretvalue123");
+      expect(payload.models).toEqual(["provider/[REDACTED]", "provider/clean-model"]);
+    } finally {
+      await client.close().catch(() => undefined);
+      await server.close().catch(() => undefined);
+      await workspace.cleanup();
+    }
+  });
+
   it("detaches a cancelled wait notification without killing the worker", async () => {
     const workspace = makeWorkspace();
     const cwd = path.join(workspace.root, "project");

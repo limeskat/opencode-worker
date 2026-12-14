@@ -1,7 +1,6 @@
 import type { AgentInfo } from "../types.js";
 import { OpencodeCli, type AgentPermission, type AgentRecord } from "./cli.js";
 
-const BUILTIN_READONLY = new Set(["explore", "plan"]);
 const CACHE_MS = 30_000;
 
 function permissionsOf(agent: AgentRecord): AgentPermission[] {
@@ -20,31 +19,28 @@ function matchesAction(ruleAction: string | undefined, action: string): boolean 
 }
 
 /**
- * Evaluate a permission for the whole workspace (`resource: "*"`).
- * Later rules override earlier rules, matching OpenCode's ordered rule list.
- * `ask` is treated as allowed because subagents run with --auto, which
- * auto-approves anything not explicitly denied.
+ * An action is denied for every resource only when the last matching rule
+ * (later rules override earlier ones) is a workspace-wide (`resource: "*"`)
+ * deny. Any later allow/ask — including a resource-scoped one — or a final
+ * scoped-only deny leaves some resource writable. `ask` counts as allowed
+ * because subagents run with --auto, which auto-approves anything not denied.
  */
-function workspacePermission(permissions: AgentPermission[], action: string): "allow" | "deny" {
-  let effect: "allow" | "deny" = "allow";
+function actionDeniedEverywhere(permissions: AgentPermission[], action: string): boolean {
+  let last: AgentPermission | null = null;
   for (const rule of permissions) {
-    if (!matchesAction(rule.action, action)) continue;
-    if (rule.resource !== "*") continue;
-    effect = rule.effect === "deny" ? "deny" : "allow";
+    if (matchesAction(rule.action, action)) last = rule;
   }
-  return effect;
+  if (!last) return false;
+  return last.effect === "deny" && (last.resource === "*" || last.resource === undefined);
 }
 
 export function classifyAgentReadOnly(agent: AgentRecord, configuredReadonly: string[]): boolean {
   const id = agent.id.toLowerCase();
-  if (BUILTIN_READONLY.has(id)) return true;
-  if (configuredReadonly.includes(id)) return true;
+  if (configuredReadonly.some((value) => value.toLowerCase() === id)) return true;
 
   const permissions = permissionsOf(agent);
   if (permissions.length === 0) return false;
-  const editDenied = workspacePermission(permissions, "edit") === "deny";
-  const shellDenied = workspacePermission(permissions, "shell") === "deny";
-  return editDenied && shellDenied;
+  return actionDeniedEverywhere(permissions, "edit") && actionDeniedEverywhere(permissions, "shell");
 }
 
 export class AgentCatalog {
@@ -83,7 +79,7 @@ export class AgentCatalog {
 
   async isReadOnly(agentId: string): Promise<boolean> {
     const normalized = agentId.toLowerCase();
-    if (BUILTIN_READONLY.has(normalized) || this.configuredReadonly.includes(normalized)) {
+    if (this.configuredReadonly.includes(normalized)) {
       return true;
     }
     try {

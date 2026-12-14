@@ -50,8 +50,9 @@ describe("opencode_agents", () => {
       expect(ids).toContain("explore");
       expect(ids).not.toContain("compaction");
       expect(visible.agents.find((agent) => agent.id === "build")!.read_only).toBe(false);
-      expect(visible.agents.find((agent) => agent.id === "explore")!.read_only).toBe(true);
-      expect(visible.agents.find((agent) => agent.id === "plan")!.read_only).toBe(true);
+      // Real v2.5.1 rules: explore allows shell, plan allows plan-dir edits.
+      expect(visible.agents.find((agent) => agent.id === "explore")!.read_only).toBe(false);
+      expect(visible.agents.find((agent) => agent.id === "plan")!.read_only).toBe(false);
 
       const all = await agentsTool(workspace.app, { include_hidden: true });
       expect(all.agents.map((agent) => agent.id)).toContain("compaction");

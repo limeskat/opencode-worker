@@ -38,6 +38,9 @@ export class LineSplitter {
   }
 }
 
+const MAX_ACCUMULATED_TEXT_CHARS = 1_000_000;
+const MAX_RETAINED_ERRORS = 10;
+
 export class EventAccumulator {
   eventsSeen = 0;
   sessionId: string | null = null;
@@ -50,6 +53,7 @@ export class EventAccumulator {
   private readonly textByMessage = new Map<string, string[]>();
   private readonly messageOrder: string[] = [];
   private readonly errors: string[] = [];
+  private totalTextChars = 0;
   onSessionId: ((sessionId: string) => void) | null = null;
 
   ingestLine(line: string): void {
@@ -78,13 +82,23 @@ export class EventAccumulator {
     switch (event.type) {
       case "text": {
         const text = event.part?.text;
-        if (typeof text === "string") {
-          const messageId = event.part?.messageID ?? "__default";
-          if (!this.textByMessage.has(messageId)) {
-            this.textByMessage.set(messageId, []);
-            this.messageOrder.push(messageId);
+        if (typeof text === "string" && this.totalTextChars < MAX_ACCUMULATED_TEXT_CHARS) {
+          let chunk = text;
+          const remaining = MAX_ACCUMULATED_TEXT_CHARS - this.totalTextChars;
+          if (chunk.length > remaining) {
+            chunk = chunk.slice(0, remaining);
+            const lastCode = chunk.charCodeAt(chunk.length - 1);
+            if (lastCode >= 0xd800 && lastCode <= 0xdbff) chunk = chunk.slice(0, -1);
           }
-          this.textByMessage.get(messageId)!.push(text);
+          if (chunk.length > 0) {
+            const messageId = event.part?.messageID ?? "__default";
+            if (!this.textByMessage.has(messageId)) {
+              this.textByMessage.set(messageId, []);
+              this.messageOrder.push(messageId);
+            }
+            this.textByMessage.get(messageId)!.push(chunk);
+            this.totalTextChars += chunk.length;
+          }
         }
         this.setActivity("event:text", now);
         break;
@@ -107,7 +121,7 @@ export class EventAccumulator {
       }
       case "error": {
         const message = event.error?.message ?? "OpenCode reported an unknown error.";
-        this.errors.push(message);
+        if (this.errors.length < MAX_RETAINED_ERRORS) this.errors.push(message);
         if (event.error?.type === "aborted") this.aborted = true;
         this.setActivity("error", now);
         break;
@@ -133,6 +147,13 @@ export class EventAccumulator {
       if (value.length > 0) pieces.push(value);
     }
     return pieces.join("\n");
+  }
+
+  /** Releases retained output text after the caller has extracted it. */
+  clearText(): void {
+    this.textByMessage.clear();
+    this.messageOrder.length = 0;
+    this.totalTextChars = 0;
   }
 
   errorMessage(): string | null {

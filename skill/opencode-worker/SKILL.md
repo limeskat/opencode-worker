@@ -32,7 +32,8 @@ Every `opencode_run` and `opencode_sessions` call **must** receive the active
 project's canonical root as `cwd`.
 
 - Never omit `cwd`, and never substitute `.` unless you have already resolved it
-  to the real project root.
+  to the real project root. `cwd` must be an absolute path; relative `files`
+  entries are resolved against it.
 - Never rely on the MCP server's process directory or a default workspace.
 - If the user is working in a subdirectory that is the project, pass that
   subdirectory. If the task spans the repository, pass the repository root.
@@ -76,9 +77,12 @@ by `opencode_sessions`, along with `cwd`.
 - Call `opencode_models` (optionally with `filter`) before choosing a model.
   Never invent provider/model IDs.
 - Call `opencode_agents` before choosing a non-default agent. `build` is the
-  default full-access agent. Use `explore` or `plan` for read-only work.
-- Respect the returned `read_only` flag. Custom agents are treated as
-  write-capable unless their permissions deny both edit and shell.
+  default full-access agent. Built-in `explore`/`plan` are not classified
+  read-only (explore allows shell; plan allows plan-directory edits), so they
+  take write locks like other write-capable agents.
+- Respect the returned `read_only` flag. An agent is read-only only when it
+  is listed in `OPENCODE_MCP_READONLY_AGENTS` or every edit/shell permission
+  (including resource-scoped rules) effectively denies it.
 - Use `OPENCODE_MCP_DEFAULT_MODEL` for a workspace-wide default rather than
   repeating a model on every call.
 
@@ -102,7 +106,8 @@ Rules:
 - Do not busy-poll with repeated `wait_seconds: 0` calls.
 - Parallel writes in one repository are rejected. Use `worktree: true` for
   parallel write tasks, or run them sequentially.
-- If you have parallel read-only work, `explore`/`plan` jobs can run together.
+- If you have parallel read-only work, use an agent whose returned
+  `read_only` flag is true; those jobs can run together in one tree.
 
 ## Long Output and Logs
 

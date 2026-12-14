@@ -6,6 +6,7 @@ import { loadConfig } from "../src/config.js";
 import { ToolError } from "../src/errors.js";
 import {
   canonicalizeExistingDir,
+  canonicalizeExistingFile,
   isSameOrAncestor,
   pathsRelated,
   relativeInside,
@@ -13,7 +14,7 @@ import {
 import { createRedactor } from "../src/util/redact.js";
 import { utf8PrefixLength, utf8SlicePrefix } from "../src/util/utf8.js";
 import { classifyAgentReadOnly } from "../src/opencode/agents.js";
-import { LineSplitter } from "../src/opencode/events.js";
+import { EventAccumulator, LineSplitter } from "../src/opencode/events.js";
 import { parseCliVersion, resolveOpencodeBinary, unwrapWindowsShim } from "../src/opencode/bin.js";
 import fixtureAgents from "../fixtures/debug-agents.stdout.txt?raw";
 
@@ -48,6 +49,29 @@ describe("path canonicalization", () => {
     const file = path.join(root, "file.txt");
     fs.writeFileSync(file, "x");
     expect(() => canonicalizeExistingDir(file)).toThrow(/not a directory/);
+  });
+
+  it("rejects a relative cwd instead of resolving it against process.cwd", () => {
+    expect(() => canonicalizeExistingDir(".")).toThrow(/absolute/);
+    expect(() => canonicalizeExistingDir("some/relative/dir")).toThrow(/absolute/);
+  });
+
+  it("resolves relative files against an explicit base dir, and rejects them without one", () => {
+    const dir = path.join(root, "files");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "a.ts"), "x");
+    expect(() => canonicalizeExistingFile("a.ts")).toThrow(/absolute/);
+    expect(canonicalizeExistingFile("a.ts", "file", dir).path).toBe(fs.realpathSync.native(path.join(dir, "a.ts")));
+    expect(canonicalizeExistingFile(path.join(dir, "a.ts")).path).toBe(fs.realpathSync.native(path.join(dir, "a.ts")));
+  });
+
+  it("treats a legitimate ..foo filename as inside, but a real parent escape as outside", () => {
+    const dir = path.join(root, "dotdot");
+    fs.mkdirSync(dir, { recursive: true });
+    expect(relativeInside(dir, path.join(dir, "..foo.ts"))).toBe("..foo.ts");
+    expect(relativeInside(dir, path.join(dir, ".."))).toBeNull();
+    expect(relativeInside(dir, path.join(root, "outside.ts"))).toBeNull();
+    expect(relativeInside(dir, dir)).toBeNull();
   });
 
   it("canonicalizes real paths and compares nested paths by separator boundary", () => {
@@ -99,9 +123,16 @@ describe("agent read-only classification", () => {
   const byId = (id: string) => agents.find((agent) => agent.id === id)!;
 
   it("classifies built-in build/explore/plan from the real v2.5.1 fixture", () => {
+    // explore allows shell and plan allows edits under the plan directory in
+    // the real fixture, so neither is read-only under the strict rule; only
+    // an explicit OPENCODE_MCP_READONLY_AGENTS entry (or a deny-all custom
+    // agent) exempts an agent from write locks.
     expect(classifyAgentReadOnly(byId("build") as never, [])).toBe(false);
-    expect(classifyAgentReadOnly(byId("explore") as never, [])).toBe(true);
-    expect(classifyAgentReadOnly(byId("plan") as never, [])).toBe(true);
+    expect(classifyAgentReadOnly(byId("explore") as never, [])).toBe(false);
+    expect(classifyAgentReadOnly(byId("plan") as never, [])).toBe(false);
+    expect(classifyAgentReadOnly(byId("explore") as never, ["explore"])).toBe(true);
+    // The hidden summary agent denies everything workspace-wide last.
+    expect(classifyAgentReadOnly(byId("summary") as never, [])).toBe(true);
   });
 
   it("requires both edit and shell/bash to be denied for custom agents", () => {
@@ -134,6 +165,67 @@ describe("agent read-only classification", () => {
     expect(classifyAgentReadOnly({ id: "unknown" }, [])).toBe(false);
     expect(classifyAgentReadOnly({ id: "configured" }, ["configured"])).toBe(true);
   });
+
+  it("disqualifies resource-scoped allow/ask rules after a workspace deny", () => {
+    const scopedAllow = {
+      id: "custom-scoped",
+      permissions: [
+        { action: "*", resource: "*", effect: "allow" },
+        { action: "edit", resource: "*", effect: "deny" },
+        { action: "edit", resource: "src/**", effect: "allow" },
+        { action: "shell", resource: "*", effect: "deny" },
+      ],
+    };
+    expect(classifyAgentReadOnly(scopedAllow as never, [])).toBe(false);
+
+    const scopedShellAllow = {
+      id: "custom-scoped-shell",
+      permissions: [
+        { action: "*", resource: "*", effect: "deny" },
+        { action: "shell", resource: "git *", effect: "allow" },
+      ],
+    };
+    expect(classifyAgentReadOnly(scopedShellAllow as never, [])).toBe(false);
+
+    const askShell = {
+      id: "custom-ask",
+      permissions: [
+        { action: "edit", resource: "*", effect: "deny" },
+        { action: "shell", resource: "*", effect: "ask" },
+      ],
+    };
+    expect(classifyAgentReadOnly(askShell as never, [])).toBe(false);
+  });
+
+  it("allows a scoped allow only when a later workspace deny overrides it", () => {
+    const overridden = {
+      id: "custom-overridden",
+      permissions: [
+        { action: "edit", resource: "src/**", effect: "allow" },
+        { action: "*", resource: "*", effect: "deny" },
+      ],
+    };
+    expect(classifyAgentReadOnly(overridden as never, [])).toBe(true);
+
+    const bashDenied = {
+      id: "custom-bash",
+      permissions: [
+        { action: "*", resource: "*", effect: "allow" },
+        { action: "edit", resource: "*", effect: "deny" },
+        { action: "bash", resource: "*", effect: "deny" },
+      ],
+    };
+    expect(classifyAgentReadOnly(bashDenied as never, [])).toBe(true);
+
+    const scopedOnlyDenies = {
+      id: "custom-scoped-denies",
+      permissions: [
+        { action: "edit", resource: "src/**", effect: "deny" },
+        { action: "shell", resource: "ls *", effect: "deny" },
+      ],
+    };
+    expect(classifyAgentReadOnly(scopedOnlyDenies as never, [])).toBe(false);
+  });
 });
 
 describe("NDJSON parsing", () => {
@@ -148,6 +240,19 @@ describe("NDJSON parsing", () => {
     const first = splitter.push(bytes.subarray(0, middle));
     const second = splitter.push(bytes.subarray(middle));
     expect([...first, ...second]).toEqual(lines);
+  });
+
+  it("caps retained text and releases it on clearText", () => {
+    const accumulator = new EventAccumulator();
+    const line = (text: string) =>
+      JSON.stringify({ type: "text", sessionID: "ses_x", part: { messageID: "m", type: "text", text } });
+    accumulator.ingestLine(line("a".repeat(600_000)));
+    accumulator.ingestLine(line("b".repeat(600_000)));
+    accumulator.ingestLine(line("c".repeat(600_000)));
+    expect(accumulator.outputText().length).toBeLessThanOrEqual(1_000_000);
+    expect(accumulator.outputText()).toContain("a".repeat(1000));
+    accumulator.clearText();
+    expect(accumulator.outputText()).toBe("");
   });
 });
 

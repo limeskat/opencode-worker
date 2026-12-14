@@ -138,7 +138,7 @@ one level deep.
 | --- | --- |
 | `opencode_run` | Start a subagent, continue/fork a session, or start a worktree session. Returns a job payload, `status: "running"` after `wait_seconds`. |
 | `opencode_job` | Wait/collect one or many jobs (`all`/`any`), cancel, list active slots/jobs, or read spilled output in UTF-8-safe slices. |
-| `opencode_sessions` | List sessions strictly for `cwd` and its linked git worktrees, merging active MCP jobs (including pending ones without a session ID). |
+| `opencode_sessions` | List sessions for the project containing `cwd` (recorded at any of its worktree roots), merging active MCP jobs (including pending ones without a session ID). |
 | `opencode_models` | Discover provider/model IDs, optional case-insensitive filter. |
 | `opencode_agents` | Discover agents, hidden filtering, and dynamic `read_only` classification. |
 | `opencode_health` | Resolved binary, CLI version, service URL/status, version mismatch warning, active slots, paths, SQLite recovery state. |
@@ -193,14 +193,24 @@ server does not load `.env` files.
 
 ## Behavior details
 
-- **Workspace validation:** every `cwd` must already exist and be a directory;
-  it is realpath-resolved. On Windows, full-path comparisons are lowercased.
+- **Workspace validation:** every `cwd` must be an absolute path to an existing
+  directory; it is realpath-resolved (relative values are rejected, never
+  resolved against the server's `process.cwd()`). Relative `files` entries are
+  resolved against the validated `cwd` before realpath confinement. On
+  Windows, full-path comparisons are lowercased.
 - **Concurrency:** a slot wait of up to 2 seconds, then a `Busy` error listing
   active jobs. The orchestrator decides whether to wait or cancel.
-- **Write locks:** write-capable non-worktree runs lock the canonical git root,
-  so concurrent writes to `D:\repo` and `D:\repo\packages\web` conflict. Outside
-  git, equal/ancestor/descendant paths conflict. Read-only agents and worktree
-  runs are exempt.
+- **Write locks:** write-capable non-worktree runs conflict when their cwds or
+  git roots are equal/ancestor/descendant, so concurrent writes to `D:\repo`
+  and `D:\repo\packages\web` conflict — including mixed git/non-git trees
+  (non-git `D:\projects` vs git `D:\projects\repo`) and nested git
+  repositories. Read-only agents and worktree runs are exempt.
+- **Read-only classification:** an agent is read-only only when listed in
+  `OPENCODE_MCP_READONLY_AGENTS` or when every `edit`/`shell` permission —
+  including resource-scoped rules, with `ask` counting as allow under
+  `--auto` — effectively denies it. Built-in `explore` (shell allowed) and
+  `plan` (plan-directory edits allowed) are therefore write-capable for
+  locking and git summaries unless configured as read-only.
 - **Cancellation:** interrupt the active OpenCode turn via
   `opencode api POST /api/session/<id>/interrupt`, wait for a clean exit, then
   escalate to the process tree. Slots and locks release only after exit.
@@ -229,8 +239,9 @@ clients or prompts at it.
 
 - Subagents run with `--auto` by default, i.e. they can read, edit, and execute
   commands inside `cwd` without interactive permission prompts. Pass
-  `auto_approve: false`, prefer read-only agents (`explore`/`plan`), or use
-  `worktree: true` when you need tighter gating or isolation.
+  `auto_approve: false`, prefer an agent classified `read_only` by
+  `opencode_agents` (built-in `explore`/`plan` are not read-only; see Behavior
+  details), or use `worktree: true` when you need tighter gating or isolation.
 - Child OpenCode processes inherit the server's environment (provider API keys
   must reach them). Values of env vars ending in `_API_KEY`, `_TOKEN`, or
   `_SECRET` (length >= 8), plus `OPENCODE_API_KEY`, are redacted from outputs,
@@ -275,9 +286,10 @@ turn completion, so the legacy SQLite idle-hang recovery is **not enabled**
 - **Version mismatch warning:** a background OpenCode service from a different
   version is running. Restart OpenCode (or the service), then re-check
   `opencode_health`; the warning names both versions.
-- **Sessions from another workspace are missing:** `opencode_sessions` only
-  returns sessions for the exact `cwd` (and its linked git worktrees). Pass the
-  canonical project root, not a subdirectory of a different project.
+- **Sessions from another workspace are missing:** `opencode_sessions` is
+  project-scoped — querying the repo root, any linked worktree, or a
+  subdirectory of any of them returns sessions recorded at any worktree root
+  of that project. Sessions from other projects are never included.
 - **`status: "not_found"` for a job:** job metadata is retained for 2 hours or
   100 finished jobs. Collect results promptly with `opencode_job`; spilled logs
   are pruned to the latest 50 files.

@@ -75,9 +75,13 @@ This confirms the interrupt-first cancellation order in the server.
   - `build` allows everything except browser/skill restrictions.
   - Hidden agents include `compaction`, `summary`, and `title`.
 
-The server forces built-in `explore`/`plan` to read-only, honors
-`OPENCODE_MCP_READONLY_AGENTS`, and treats a custom agent as read-only only when
-both `edit` and `shell`/`bash` are denied.
+The server treats an agent as read-only only when it is configured via
+`OPENCODE_MCP_READONLY_AGENTS` or when both `edit` and `shell`/`bash` are
+effectively denied for every resource (later rules override earlier ones;
+resource-scoped allow/ask rules disqualify). Built-in `explore`/`plan` are
+therefore **not** read-only in the server: `explore` allows `shell`, and
+`plan` allows edits under the plan directory. (They were previously forced
+read-only; that exemption was removed because the real rules can write.)
 
 ### 5. Worktrees
 

@@ -3,7 +3,7 @@ import { ToolError } from "../errors.js";
 import type { JobManager } from "../jobs/manager.js";
 import type { WorkspaceSession } from "../types.js";
 import { worktreePaths } from "../util/git.js";
-import { canonicalizeExistingDir, canonicalizeMaybe, keyForNativePath, normalizeNative, pathKey } from "../util/paths.js";
+import { canonicalizeExistingDir, canonicalizeMaybe, isSameOrAncestor, keyForNativePath, normalizeNative, pathKey } from "../util/paths.js";
 import type { SessionApiRecord, SessionListRecord } from "./cli.js";
 import type { OpencodeCli } from "./cli.js";
 
@@ -112,16 +112,16 @@ export class SessionService {
     const workspace = await worktreePaths(cwd.path);
     const repoRoot = workspace.repoRoot;
     const entries = workspace.entries;
-    const mainKey = entries[0]?.key ?? (repoRoot ? pathKey(repoRoot) : null);
     const worktreeKeys = new Set(entries.slice(1).map((entry) => entry.key));
 
+    // Sessions are project-scoped: a query from the repo root, any linked
+    // worktree, or a subdirectory of any of them returns sessions recorded
+    // at every worktree root (main and linked alike) of that project.
     const allowedKeys = new Set<string>([cwd.key]);
-    if (mainKey && cwd.key === mainKey) {
-      for (const entry of entries.slice(1)) allowedKeys.add(entry.key);
-    } else if (entries.some((entry) => entry.key === cwd.key)) {
-      for (const entry of entries) allowedKeys.add(entry.key);
-    } else {
-      for (const entry of entries.slice(1)) allowedKeys.add(entry.key);
+    const rootKeys = entries.map((entry) => entry.key);
+    if (repoRoot && rootKeys.length === 0) rootKeys.push(pathKey(repoRoot));
+    if (rootKeys.some((key) => isSameOrAncestor(key, cwd.key))) {
+      for (const key of rootKeys) allowedKeys.add(key);
     }
 
     let sessions: NormalizedSession[] = [];
